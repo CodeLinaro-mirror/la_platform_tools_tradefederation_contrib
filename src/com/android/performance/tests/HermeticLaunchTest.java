@@ -34,6 +34,8 @@ import com.android.tradefed.result.TestResult;
 import com.android.tradefed.testtype.IDeviceTest;
 import com.android.tradefed.testtype.IRemoteTest;
 import com.android.tradefed.util.FileUtil;
+import com.android.tradefed.util.ListInstrumentationParser;
+import com.android.tradefed.util.ListInstrumentationParser.InstrumentationTarget;
 import com.android.tradefed.util.StreamUtil;
 import com.android.tradefed.util.proto.TfMetricProtoUtil;
 
@@ -85,16 +87,18 @@ public class HermeticLaunchTest implements IRemoteTest, IDeviceTest {
     }
 
     private static final String TOTALLAUNCHTIME = "totalLaunchTime";
-    private static final String LOGCAT_CMD = "logcat -v threadtime ActivityTaskManager:* *:s";
+    private static final String LOGCAT_CMD = "logcat -v threadtime "
+            + "ActivityManager:*  ActivityTaskManager:* *:s";
     private static final String LAUNCH_PREFIX =
             "^\\d*-\\d*\\s*\\d*:\\d*:\\d*.\\d*\\s*\\d*\\s*"
-                    + "\\d*\\s*I ActivityTaskManager: Displayed\\s*";
+                    + "\\d*\\s*I (ActivityTaskManager|ActivityManager): Displayed\\s*";
     private static final String LAUNCH_SUFFIX =
             ":\\s*\\+(?<launchtime>.[a-zA-Z\\d]*)\\s*" + "(?<totallaunch>.*)\\s*$";
     private static final Pattern LAUNCH_ENTRY =
             Pattern.compile(
                     "^\\d*-\\d*\\s*\\d*:\\d*:\\d*."
-                            + "\\d*\\s*\\d*\\s*\\d*\\s*I ActivityTaskManager: Displayed\\s*(?<launchinfo>.*)\\s*$");
+                            + "\\d*\\s*\\d*\\s*\\d*\\s*I (ActivityTaskManager|ActivityManager):"
+                            + " Displayed\\s*(?<launchinfo>.*)\\s*$");
     private static final Pattern TRACE_ENTRY1 =
             Pattern.compile(
                     "^[^-]*-(?<tid>\\d+)\\s+\\[\\d+\\]\\s+\\S{4}\\s+"
@@ -106,8 +110,8 @@ public class HermeticLaunchTest implements IRemoteTest, IDeviceTest {
     private static final Pattern ATRACE_BEGIN =
             Pattern.compile("tracing_mark_write: B\\|(?<pid>\\d+)\\|(?<name>.+)");
     // Matches new and old format of END time stamp.
-    // rformanceLaunc-6315  ( 6315) [007] ...1   182.622217: tracing_mark_write: E|6315
-    // rformanceLaunc-6315  ( 6315) [007] ...1   182.622217: tracing_mark_write: E
+    // rformanceLaunc-6315 ( 6315) [007] ...1 182.622217: tracing_mark_write: E|6315
+    // rformanceLaunc-6315 ( 6315) [007] ...1 182.622217: tracing_mark_write: E
     private static final Pattern ATRACE_END =
             Pattern.compile("tracing_mark_write: E\\|*(?<procid>\\d*)");
     private static final Pattern ATRACE_COUNTER =
@@ -122,7 +126,7 @@ public class HermeticLaunchTest implements IRemoteTest, IDeviceTest {
     private static final long MILLI_TO_MICRO = 1000;
 
     @Option(name = "runner", description = "The instrumentation test runner class name to use.")
-    private String mRunnerName = "android.support.test.runner.AndroidJUnitRunner";
+    private String mRunnerName = "";
 
     @Option(
             name = "package",
@@ -139,13 +143,16 @@ public class HermeticLaunchTest implements IRemoteTest, IDeviceTest {
     @Option(
             name = "activity-names",
             description =
-                    "Fully qualified activity "
-                            + "names separated by comma"
-                            + "If not set then all the activities will be included for launching")
+            "Fully qualified activity "
+                    + "names separated by comma"
+                    + "If not set then all the activities will be included for launching")
     private String mactivityNames = "";
 
     @Option(name = "launch-count", description = "number of time to launch the each activity")
     private int mlaunchCount = 10;
+
+    @Option(name = "trace-category", description = "comma separated list of trace categories")
+    private String mtraceCategory = "am,view,gfx";
 
     @Option(name = "save-atrace", description = "Upload the atrace file in permanent storage")
     private boolean mSaveAtrace = false;
@@ -165,6 +172,7 @@ public class HermeticLaunchTest implements IRemoteTest, IDeviceTest {
     private Map<String, String> mActivityTraceFileMap;
     private Map<String, Map<String, String>> mActivityTimeResultMap = new HashMap<>();
     private Map<String, String> activityErrMsg = new HashMap<>();
+    private ListInstrumentationParser mListInstrumentationParser = null;
 
     @Override
     public void run(ITestInvocationListener listener) throws DeviceNotAvailableException {
@@ -192,6 +200,10 @@ public class HermeticLaunchTest implements IRemoteTest, IDeviceTest {
             // Remove if there is already existing atrace_logs folder
             mDevice.executeShellCommand("rm -rf ${EXTERNAL_STORAGE}/atrace_logs");
 
+            if (mRunnerName.isEmpty()) {
+                mRunnerName = queryRunnerName();
+            }
+
             mRunner =
                     createRemoteAndroidTestRunner(mPackageName, mRunnerName, mDevice.getIDevice());
             CollectingTestListener collectingListener = new CollectingTestListener();
@@ -201,8 +213,8 @@ public class HermeticLaunchTest implements IRemoteTest, IDeviceTest {
                     collectingListener.getCurrentRunResults().getTestResults().values();
             List<TestResult> testResults = new ArrayList<>(testResultsCollection);
             /*
-             * Expected Metrics : Map of <activity name>=<comma separated list of atrace file names in
-             * external storage of the device>
+             * Expected Metrics : Map of <activity name>=<comma separated list of atrace file names
+             * in external storage of the device>
              */
             mActivityTraceFileMap = testResults.get(0).getMetrics();
             Assert.assertTrue(
@@ -266,6 +278,7 @@ public class HermeticLaunchTest implements IRemoteTest, IDeviceTest {
                 new RemoteAndroidTestRunner(packageName, runnerName, device);
         runner.addInstrumentationArg("targetpackage", mtargetPackage);
         runner.addInstrumentationArg("launchcount", mlaunchCount + "");
+        runner.addInstrumentationArg("tracecategory", mtraceCategory);
         if (!mInstantAppUrl.isEmpty()) {
             runner.addInstrumentationArg("instanturl", mInstantAppUrl);
         }
@@ -276,6 +289,35 @@ public class HermeticLaunchTest implements IRemoteTest, IDeviceTest {
             runner.addInstrumentationArg("recordtrace", "false");
         }
         return runner;
+    }
+
+    /**
+     * Get the {@link ListInstrumentationParser} used to parse 'pm list instrumentation' queries.
+     */
+    protected ListInstrumentationParser getListInstrumentationParser() {
+        if (mListInstrumentationParser == null) {
+            mListInstrumentationParser = new ListInstrumentationParser();
+        }
+        return mListInstrumentationParser;
+    }
+
+    /**
+     * Query the device for a test runner to use.
+     *
+     * @return the first test runner name that matches the package or null if we don't find any.
+     * @throws DeviceNotAvailableException
+     */
+    protected String queryRunnerName() throws DeviceNotAvailableException {
+        ListInstrumentationParser parser = getListInstrumentationParser();
+        getDevice().executeShellCommand("pm list instrumentation", parser);
+
+        for (InstrumentationTarget target : parser.getInstrumentationTargets()) {
+            if (mPackageName.equals(target.packageName)) {
+                return target.runnerName;
+            }
+        }
+        throw new RuntimeException(
+                String.format("Unable to determine runner name for package: %s", mPackageName));
     }
 
     /**
@@ -291,14 +333,14 @@ public class HermeticLaunchTest implements IRemoteTest, IDeviceTest {
         String line;
 
         /*
-         * Sample line format in logcat
-         * 06-17 16:55:49.6 60 642 I ActivityTaskManager: Displayed pkg/.activity: +Tms (total +9s9ms)
+         * Sample line format in logcat 06-17 16:55:49.6 60 642 I
+         * (ActivityTaskManager|ActivityManager): Displayed pkg/.activity: +Tms (total +9s9ms)
          */
         for (String activityName : activitySet) {
             int lastIndex = activityName.lastIndexOf(".");
             /*
-             * actvitySet has set of activity names in the format packageName.activityName
-             * logcat has the format packageName/.activityName --> activityAlias
+             * actvitySet has set of activity names in the format packageName.activityName logcat
+             * has the format packageName/.activityName --> activityAlias
              */
             String activityAlias = new String();
             if (mInstantAppUrl.isEmpty()) {
@@ -593,7 +635,7 @@ public class HermeticLaunchTest implements IRemoteTest, IDeviceTest {
                                 singleLaunchInfo
                                         .get(AtraceSectionOptions.DRAW.toString())
                                         .get(0)
-                                        .startTime;
+                                .startTime;
                         if (drawStartTime < secPeriod.startTime) {
                             break;
                         }
@@ -633,8 +675,8 @@ public class HermeticLaunchTest implements IRemoteTest, IDeviceTest {
     /**
      * Checks whether {@code line} matches the given {@link Pattern}.
      *
-     * @return The resulting {@link Matcher} obtained by matching the {@code line} against {@code
-     *     pattern}, or null if the {@code line} does not match.
+     * @return The resulting {@link Matcher} obtained by matching the {@code line} against
+     *         {@code pattern}, or null if the {@code line} does not match.
      */
     private static Matcher matches(Pattern pattern, String line) {
         Matcher ret = pattern.matcher(line);
