@@ -17,6 +17,8 @@ package com.android.concurrentusers;
 
 import static com.android.tradefed.targetprep.UserHelper.RUN_TESTS_AS_USER_KEY;
 
+import static java.util.concurrent.TimeUnit.MILLISECONDS;
+
 import com.android.tradefed.config.ConfigurationException;
 import com.android.tradefed.config.IConfiguration;
 import com.android.tradefed.config.IConfigurationReceiver;
@@ -60,6 +62,7 @@ import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+import java.util.concurrent.TimeoutException;
 
 /**
  * A test runner that wraps another {@link IRemoteTest} to run its tests concurrently on multiple
@@ -325,6 +328,12 @@ public class ConcurrentUsersTestRunner
                 "Running %d tests concurrently on users %s",
                 allTests.size(), Arrays.toString(users));
         listener.testRunStarted(TEST_RUN_NAME, allTests.size());
+        long concurrentTestTimeout = 3 * 60 * 1000L; // Default to 3 minutes in ms
+        String prop = getDevice().getProperty("persist.concurrent_users_test.timeout");
+        if (prop != null && !prop.isEmpty()) {
+            concurrentTestTimeout = Long.parseLong(prop) * 1000L;
+            CLog.i("Using timeout from system property (seconds): " + prop);
+        }
 
         for (TestDescription test : allTests) {
             CLog.d("Running test concurrently: %s", test);
@@ -348,14 +357,29 @@ public class ConcurrentUsersTestRunner
             }
 
             try {
-                for (Future<Void> future : futures) {
-                    future.get(); // Wait for each test to complete
+                for (int i = 0; i < futures.size(); i++) {
+                    try {
+                        futures.get(i).get(concurrentTestTimeout, MILLISECONDS);
+                    } catch (TimeoutException e) {
+                        CLog.e(
+                                "Test %s timed out on user %s. You can increase the timeout by "
+                                        + "setting the device property "
+                                        + "'persist.concurrent_users_test.timeout' (in seconds).",
+                                test, users[i]);
+                        throw e;
+                    }
                 }
-            } catch (InterruptedException | ExecutionException e) {
-                if (e.getCause() instanceof DeviceNotAvailableException) {
-                    throw (DeviceNotAvailableException) e.getCause();
+            } catch (InterruptedException | ExecutionException | TimeoutException e) {
+                if (e instanceof TimeoutException) {
+                    for (Future<Void> f : futures) {
+                        f.cancel(true);
+                    }
+                } else {
+                    if (e.getCause() instanceof DeviceNotAvailableException) {
+                        throw (DeviceNotAvailableException) e.getCause();
+                    }
+                    throw new RuntimeException(e);
                 }
-                throw new RuntimeException(e);
             } finally {
                 executor.shutdownNow(); // Interrupt running tasks
             }
