@@ -148,7 +148,10 @@ public class SuperPartitionStats implements IRemoteTest, IBuildReceiver {
         Pattern namePattern = Pattern.compile(
                 "sum of sizes of \\[(.*?)\\].*?BOARD_SUPER_PARTITION_SIZE:");
         // Matcher for the mathematical expression line
-        Pattern valuePattern = Pattern.compile("([0-9\\+]+)\\s*==\\s*(\\d+)");
+        // Captures: 1=sizes expression, 2=evaluated sum, 3=limit expression, 4=evaluated limit value
+        // All groups are mandatory to ensure we parse both sum and limit together.
+        Pattern valuePattern = Pattern.compile(
+                "([0-9\\+]+)\\s*==\\s*(\\d+)\\s*[<>=!]+\\s*(.*?)\\s*==\\s*(\\d+)");
 
         for (int i = 0; i < lines.length - 1; i++) {
             Matcher nameMatcher = namePattern.matcher(lines[i]);
@@ -167,6 +170,8 @@ public class SuperPartitionStats implements IRemoteTest, IBuildReceiver {
                         String[] sizes = valueMatcher.group(1).split("\\+");
                         // The sum total after "=="
                         String sum = valueMatcher.group(2);
+                        // The evaluated limit value at the end of the line (group 4)
+                        String limit = valueMatcher.group(4);
 
                         // Use <= instead of == for defensive programming. The build system might
                         // append extra values (e.g., + 1048576 for metadata) to the sizes array.
@@ -184,6 +189,7 @@ public class SuperPartitionStats implements IRemoteTest, IBuildReceiver {
                             }
 
                             result.runMetrics.put("used_super_partition_size", sum);
+                            result.runMetrics.put("super_partition_size_error_limit", limit);
 
                             // We found what we need, stop parsing the rest of the file
                             break;
