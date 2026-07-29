@@ -76,7 +76,7 @@ public class PerfettoConfigTargetPreparer extends BaseTargetPreparer {
             description =
                     "Comma-separated list of heaps to collect, e.g: malloc,art. Requires Android"
                             + " 12.")
-    private String mHeapsCollect = "";
+    private String mHeapsCollect = "com.android.art";
 
     @Option(
             name = "set-shmem-size-bytes",
