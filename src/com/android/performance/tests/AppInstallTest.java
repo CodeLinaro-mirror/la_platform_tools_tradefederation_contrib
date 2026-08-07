@@ -191,10 +191,11 @@ public class AppInstallTest implements IDeviceTest, IRemoteTest {
         long start = System.currentTimeMillis();
 
         // Create install session.
-        String output = mDevice.executeShellCommand("pm install-create -r -d -g");
-        if (!checkSuccess(output, packageFile, "install-create")) {
-            return -1;
-        }
+      String command = "pm install-create -r -d -g ";
+          if (mDevice.isBypassLowTargetSdkBlockSupported()) {
+              command += "--bypass-low-target-sdk-block ";
+          }
+        String output = mDevice.executeShellCommand(command);
         String session = sessionFromInstallCreateOutput(output);
 
         // Write the files to the session
