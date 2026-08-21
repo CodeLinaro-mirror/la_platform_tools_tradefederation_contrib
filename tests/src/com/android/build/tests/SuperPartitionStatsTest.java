@@ -101,11 +101,71 @@ public class SuperPartitionStatsTest {
     }
 
     @Test
-    public void testParseSizeMetrics_mismatchedPartitions() throws Exception {
-        String logContent = "2026-05-21 00:06:50 - check_partition_sizes.py - INFO    : "
-                + "sum of sizes of ['system', 'vendor'] "
+    public void testParseSizeMetrics_withoutSystemDlkm() throws Exception {
+        String logContent = "2026-08-21 01:19:29 - check_partition_sizes.py - INFO    : "
+                + "sum of sizes of ['product', 'system', 'system_ext', 'vendor', 'vendor_dlkm', 'system_other'] "
                 + "is less than or equal to BOARD_SUPER_PARTITION_SIZE:\n"
-                + "952123392+1068298240 == 2020421632 <= 8531214336 == 8531214336\n";
+                + "4327419904+1149345792+503234560+765407232+53788672+190951424 == 6990147584 <= 8531214336 == 8531214336\n";
+
+        mTestLogFile = FileUtil.createTempFile("partition_stats", ".log");
+        FileUtil.writeToFile(logContent, mTestLogFile);
+
+        SuperPartitionStats.ParsedMetrics result = mSuperPartitionStats.parseSizeMetrics(mTestLogFile);
+
+        // Verify test metrics
+        Assert.assertEquals("4327419904", result.testMetrics.get("product"));
+        Assert.assertEquals("1149345792", result.testMetrics.get("system"));
+        Assert.assertEquals("503234560", result.testMetrics.get("system_ext"));
+        Assert.assertEquals("765407232", result.testMetrics.get("vendor"));
+        Assert.assertEquals("53788672", result.testMetrics.get("vendor_dlkm"));
+        Assert.assertEquals("190951424", result.testMetrics.get("system_other"));
+        Assert.assertNull(result.testMetrics.get("system_dlkm"));
+        Assert.assertEquals(6, result.testMetrics.size());
+
+        // Verify run metrics
+        Assert.assertEquals("6990147584", result.runMetrics.get("used_super_partition_size"));
+        Assert.assertEquals("8531214336", result.runMetrics.get("super_partition_size_error_limit"));
+        Assert.assertEquals(2, result.runMetrics.size());
+    }
+
+    @Test
+    public void testParseSizeMetrics_aggregateDynamicPartitionsIgnored() throws Exception {
+        String logContent = "2026-05-21 00:06:50 - check_partition_sizes.py - INFO    : "
+                + "sum of sizes of ['google_dynamic_partitions'] "
+                + "is less than BOARD_SUPER_PARTITION_SIZE:\n"
+                + "8527020032 == 8527020032 < 8531214336 == 8531214336\n";
+
+        mTestLogFile = FileUtil.createTempFile("partition_stats", ".log");
+        FileUtil.writeToFile(logContent, mTestLogFile);
+
+        SuperPartitionStats.ParsedMetrics result = mSuperPartitionStats.parseSizeMetrics(mTestLogFile);
+
+        Assert.assertTrue(result.testMetrics.isEmpty());
+        Assert.assertTrue(result.runMetrics.isEmpty());
+    }
+
+    @Test
+    public void testParseSizeMetrics_unknownPartitions() throws Exception {
+        String logContent = "2026-05-21 00:06:50 - check_partition_sizes.py - INFO    : "
+                + "sum of sizes of ['unknown_partition', 'system', 'vendor'] "
+                + "is less than or equal to BOARD_SUPER_PARTITION_SIZE:\n"
+                + "100+200+300 == 600 <= 8531214336 == 8531214336\n";
+
+        mTestLogFile = FileUtil.createTempFile("partition_stats", ".log");
+        FileUtil.writeToFile(logContent, mTestLogFile);
+
+        SuperPartitionStats.ParsedMetrics result = mSuperPartitionStats.parseSizeMetrics(mTestLogFile);
+
+        Assert.assertTrue(result.testMetrics.isEmpty());
+        Assert.assertTrue(result.runMetrics.isEmpty());
+    }
+
+    @Test
+    public void testParseSizeMetrics_missingRequiredPartitions() throws Exception {
+        String logContent = "2026-05-21 00:06:50 - check_partition_sizes.py - INFO    : "
+                + "sum of sizes of ['system_other'] "
+                + "is less than or equal to BOARD_SUPER_PARTITION_SIZE:\n"
+                + "187813888 == 187813888 <= 8531214336 == 8531214336\n";
 
         mTestLogFile = FileUtil.createTempFile("partition_stats", ".log");
         FileUtil.writeToFile(logContent, mTestLogFile);
