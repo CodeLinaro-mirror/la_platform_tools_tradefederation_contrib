@@ -50,6 +50,8 @@ public class SuperPartitionStats implements IRemoteTest, IBuildReceiver {
     private static final Set<String> TARGET_PARTITIONS = new HashSet<>(Arrays.asList(
             "product", "system", "system_dlkm", "system_ext", "vendor", "vendor_dlkm",
             "system_other"));
+    private static final Set<String> REQUIRED_PARTITIONS = new HashSet<>(Arrays.asList(
+            "product", "system", "system_ext", "vendor", "vendor_dlkm", "system_other"));
 
     @Option(
             name = "size-log-file",
@@ -161,9 +163,10 @@ public class SuperPartitionStats implements IRemoteTest, IBuildReceiver {
                 String partitionsStr = nameMatcher.group(1).replace("'", "").replace(" ", "");
                 String[] partitions = partitionsStr.split(",");
 
-                // We only care about the explicitly defined target partitions
+                // We only care about lines listing individual partitions rather than aggregate entries
                 Set<String> parsedPartitions = new HashSet<>(Arrays.asList(partitions));
-                if (parsedPartitions.equals(TARGET_PARTITIONS)) {
+                if (TARGET_PARTITIONS.containsAll(parsedPartitions)
+                        && parsedPartitions.containsAll(REQUIRED_PARTITIONS)) {
                     Matcher valueMatcher = valuePattern.matcher(lines[i+1]);
                     if (valueMatcher.find()) {
                         // Split the sizes by "+"
